@@ -2245,7 +2245,7 @@
         <button class="menu-item" id="miPaste">Load from Clipboard</button>
         <button class="menu-item" id="miRename">Rename session</button>
         <button class="menu-item" id="miApiKey">API Key</button>
-        <button class="menu-item" id="miGithubSync">☁️ GitHub Sync</button>
+        <button class="menu-item" id="miCloudSync">☁️ Cloud Sync</button>
         <button class="menu-item" id="miOutlook">📅 Outlook Calendar</button>
         <button class="menu-item" id="miIcal">📆 Calendar Feed (ICS)</button>
         <button class="menu-item" id="miVoiceMode">🎙 Voice Mode</button>
@@ -2553,29 +2553,24 @@
   </div>
 </div>
 
-<!-- GitHub Sync modal -->
-<div class="modal-overlay hidden" id="githubModal">
+<!-- Cloud Sync modal -->
+<div class="modal-overlay hidden" id="syncModal">
   <div class="modal-sheet">
-    <div class="modal-title">☁️ GitHub Sync</div>
+    <div class="modal-title">☁️ Cloud Sync</div>
     <div class="modal-desc">
-      Sync your session automatically between devices using a private GitHub Gist.<br><br>
-      Create a token at <a href="https://github.com/settings/tokens" target="_blank">github.com/settings/tokens</a> with the <strong>gist</strong> scope.
+      Sync your session to your Supabase project (via VoiceData) so it's shared
+      across devices and visible in VoiceData.<br><br>
+      Enter your VoiceData URL and the sync token (its <strong>VOICEMAP_SYNC_TOKEN</strong>).
     </div>
-    <input class="modal-input" id="githubInput" type="text"
-           placeholder="ghp_..." autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" />
-    <div id="githubGistDisplay" style="display:none;background:#1f2937;border-radius:8px;padding:10px 12px;margin-bottom:8px">
-      <div style="font-size:11px;color:#9ca3af;margin-bottom:4px">Your Gist ID — copy this to your other device:</div>
-      <div style="display:flex;align-items:center;gap:8px">
-        <code id="githubGistIdText" style="font-size:12px;color:#e5e7eb;flex:1;word-break:break-all;line-height:1.4"></code>
-        <button onclick="navigator.clipboard.writeText(document.getElementById('githubGistIdText').textContent).then(()=>showToast('Copied!'))" style="background:#3b82f6;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;white-space:nowrap">Copy</button>
-      </div>
-    </div>
-    <div style="font-size:11px;color:#9ca3af;margin-bottom:4px">Paste a Gist ID from another device (leave blank to auto-detect):</div>
-    <input class="modal-input" id="githubGistInput" type="text"
-           placeholder="Gist ID from other device" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="font-size:13px;margin-bottom:8px" />
-    <button class="modal-save" id="githubSave">Save &amp; connect</button>
-    <button class="modal-save" id="githubTest" style="background:#6b7280">Test token</button>
-    <div id="githubTestResult" style="font-size:12px;color:#6b7280;word-break:break-all;white-space:pre-wrap;max-height:120px;overflow-y:auto"></div>
+    <div style="font-size:11px;color:#9ca3af;margin-bottom:4px">VoiceData URL</div>
+    <input class="modal-input" id="syncUrlInput" type="url"
+           placeholder="https://your-voicedata.vercel.app" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="margin-bottom:8px" />
+    <div style="font-size:11px;color:#9ca3af;margin-bottom:4px">Sync token</div>
+    <input class="modal-input" id="syncTokenInput" type="password"
+           placeholder="VOICEMAP_SYNC_TOKEN" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" />
+    <button class="modal-save" id="syncSave">Save &amp; connect</button>
+    <button class="modal-save" id="syncTest" style="background:#6b7280">Test connection</button>
+    <div id="syncTestResult" style="font-size:12px;color:#6b7280;word-break:break-all;white-space:pre-wrap;max-height:120px;overflow-y:auto"></div>
   </div>
 </div>
 
@@ -2636,8 +2631,9 @@ const CLAUDE_MODEL   = 'claude-haiku-4-5-20251001';
 const TRANSCRIPT_PAUSE_MS = 2000; // ms of silence before voice input is sent as a new node
 const API_KEY_STORE      = 'voicemap_api_key';
 const SESSION_STORE      = 'voicemap_session';
-const GITHUB_TOKEN_STORE = 'voicemap_github_token';
-const GITHUB_GIST_STORE  = 'voicemap_gist_id';
+const SYNC_URL_STORE     = 'voicemap_sync_url';       // VoiceData base URL
+const SYNC_TOKEN_STORE   = 'voicemap_sync_token';     // shared VOICEMAP_SYNC_TOKEN
+const SYNC_SESSION_STORE = 'voicemap_sync_session_id';// stable id for this session in Supabase
 const PROMPT_STORE       = 'voicemap_system_prompts';
 
 const R = { CHILD: 'child', SIBLING: 'sibling', ROOT: 'root' };
@@ -2833,14 +2829,14 @@ function deleteAllGalleryImagesFromDB(nodeId) {
 // ─── PERSISTENCE ─────────────────────────────────────────────────────────────
 function saveTokenToDB(token) {
   if (!db) return;
-  try { db.transaction('settings', 'readwrite').objectStore('settings').put(token, GITHUB_TOKEN_STORE); } catch {}
+  try { db.transaction('settings', 'readwrite').objectStore('settings').put(token, SYNC_TOKEN_STORE); } catch {}
 }
 
 function loadTokenFromDB() {
   if (!db) return Promise.resolve(null);
   return new Promise(resolve => {
     try {
-      const req = db.transaction('settings', 'readonly').objectStore('settings').get(GITHUB_TOKEN_STORE);
+      const req = db.transaction('settings', 'readonly').objectStore('settings').get(SYNC_TOKEN_STORE);
       req.onsuccess = e => resolve(e.target.result || null);
       req.onerror   = () => resolve(null);
     } catch { resolve(null); }
@@ -2858,8 +2854,8 @@ function saveSession() {
   try { localStorage.setItem(SESSION_STORE, JSON.stringify(session)); } catch {}
   // Async IndexedDB save (fire and forget)
   saveSessionToDB();
-  // Debounced push to GitHub Gist
-  scheduleSyncToGist();
+  // Debounced push to the cloud (Supabase via VoiceData)
+  scheduleCloudSync();
 }
 
 function loadSavedSessionSync() {
@@ -6991,194 +6987,180 @@ function escHtml(s) {
   return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-// ─── GITHUB SYNC ─────────────────────────────────────────────────────────────
-function getGithubToken() { return localStorage.getItem(GITHUB_TOKEN_STORE) || ''; }
-function getGistId()      { return localStorage.getItem(GITHUB_GIST_STORE)  || ''; }
-let _githubInputCache = ''; // cache typed value — iOS can clear input before button handler reads it
+// ─── CLOUD SYNC (SUPABASE via VoiceData) ─────────────────────────────────────
+// VoiceMap has no backend, and the shared Supabase project is locked down (the
+// public anon key has no access), so it can't talk to Supabase directly.
+// Instead it syncs through VoiceData's server routes (/api/voicemap/sync),
+// which hold the service-role key. Config is a VoiceData base URL + a shared
+// bearer token that must match VoiceData's VOICEMAP_SYNC_TOKEN. Data still lives
+// locally first (IndexedDB/localStorage); the cloud is the shared replica that
+// replaced the old GitHub Gist sync.
+function getSyncUrl()   { return (localStorage.getItem(SYNC_URL_STORE) || '').replace(/\/+$/, ''); }
+function getSyncToken() { return localStorage.getItem(SYNC_TOKEN_STORE) || ''; }
+function getSyncSessionId() {
+  let id = localStorage.getItem(SYNC_SESSION_STORE);
+  if (!id) {
+    id = (crypto.randomUUID ? crypto.randomUUID()
+                            : 'vm-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+    localStorage.setItem(SYNC_SESSION_STORE, id);
+  }
+  return id;
+}
+function syncConfigured() { return !!(getSyncUrl() && getSyncToken()); }
+function syncHeaders()  { return { 'Authorization': 'Bearer ' + getSyncToken(), 'Content-Type': 'application/json' }; }
+function syncEndpoint() { return getSyncUrl() + '/api/voicemap/sync'; }
 
-function githubHeaders(token) {
-  return {
-    'Authorization': 'Bearer ' + token,
-    'Accept':        'application/vnd.github+json',
-    'Content-Type':  'application/json'
-  };
+let _syncUrlCache   = ''; // cache typed values — iOS can clear inputs before button handlers read them
+let _syncTokenCache = '';
+
+// Collapse the primary image cache and the gallery cache into a single map keyed
+// the way the Supabase voicemap_images table expects: nodeId, or g:nodeId:index.
+function buildImagesMap() {
+  const images = Object.assign({}, imageCache);
+  for (const [nid, arr] of Object.entries(galleryCache)) {
+    (arr || []).forEach((url, i) => { if (url) images['g:' + nid + ':' + i] = url; });
+  }
+  return images;
 }
 
-function showGithubModal() {
-  const modal = document.getElementById('githubModal');
-  const input = document.getElementById('githubInput');
-  const result = document.getElementById('githubTestResult');
-  const stored = localStorage.getItem(GITHUB_TOKEN_STORE);
-  const token = stored || '';
-  const gistId = getGistId();
-  _githubInputCache = token;
-  input.placeholder = 'ghp_...';
-  input.oninput = () => { _githubInputCache = input.value; };
-  result.textContent = stored
-    ? (gistId ? 'Connected · gist ID: ' + gistId : 'Token saved — will auto-detect gist on first sync')
-    : '';
-  document.getElementById('githubSave').textContent = 'Save & connect';
-  modal.classList.remove('hidden');
-  // Show/hide the gist ID copy panel
-  const gistDisplay = document.getElementById('githubGistDisplay');
-  const gistIdText  = document.getElementById('githubGistIdText');
-  if (gistId) {
-    gistIdText.textContent = gistId;
-    gistDisplay.style.display = 'block';
-  } else {
-    gistDisplay.style.display = 'none';
+async function applyImagesMap(images) {
+  if (!images || typeof images !== 'object') return;
+  for (const [key, url] of Object.entries(images)) {
+    if (!url) continue;
+    if (key.startsWith('g:')) {
+      const rest  = key.slice(2);
+      const colon = rest.lastIndexOf(':');
+      const nid   = rest.slice(0, colon);
+      const idx   = parseInt(rest.slice(colon + 1), 10);
+      await saveGalleryImageToDB(nid, idx, url);
+    } else {
+      await saveImageToDB(key, url);
+    }
   }
+}
+
+function showSyncModal() {
+  const urlInput   = document.getElementById('syncUrlInput');
+  const tokenInput = document.getElementById('syncTokenInput');
+  const result     = document.getElementById('syncTestResult');
+  const url   = getSyncUrl();
+  const token = getSyncToken();
+  _syncUrlCache   = url;
+  _syncTokenCache = token;
+  urlInput.oninput   = () => { _syncUrlCache   = urlInput.value; };
+  tokenInput.oninput = () => { _syncTokenCache = tokenInput.value; };
+  result.textContent = syncConfigured() ? 'Connected · ' + url : '';
+  document.getElementById('syncSave').textContent = 'Save & connect';
+  document.getElementById('syncModal').classList.remove('hidden');
   // Set values after a tick — iOS can visually wipe an input when focus fires
   setTimeout(() => {
-    input.value = token;
-    document.getElementById('githubGistInput').value = '';
-    if (!token) input.focus();
+    urlInput.value   = url;
+    tokenInput.value = token;
+    if (!url) urlInput.focus();
   }, 100);
 }
 
-function hideGithubModal() {
-  document.getElementById('githubModal').classList.add('hidden');
-  document.getElementById('githubTestResult').textContent = '';
+function hideSyncModal() {
+  document.getElementById('syncModal').classList.add('hidden');
+  document.getElementById('syncTestResult').textContent = '';
 }
 
-async function testGithubToken() {
-  const raw = document.getElementById('githubInput').value.trim() || _githubInputCache.trim();
-  const result = document.getElementById('githubTestResult');
-  if (!raw || raw.includes('...')) { result.textContent = 'Enter a token first'; return; }
+function _readSyncInputs() {
+  const url   = (document.getElementById('syncUrlInput').value.trim()   || _syncUrlCache.trim()).replace(/\/+$/, '');
+  const token = (document.getElementById('syncTokenInput').value.trim() || _syncTokenCache.trim());
+  return { url, token };
+}
+
+async function testSyncConnection() {
+  const { url, token } = _readSyncInputs();
+  const result = document.getElementById('syncTestResult');
+  if (!url || !token) { result.textContent = 'Enter a URL and token first'; return; }
+  if (!/^https?:\/\//i.test(url)) { result.textContent = 'URL should start with https://'; return; }
   result.textContent = 'Testing…';
   try {
-    const res = await fetch('https://api.github.com/user', { headers: githubHeaders(raw) });
-    const data = await res.json();
+    const res = await fetch(url + '/api/voicemap/sync?session_id=' + encodeURIComponent(getSyncSessionId()),
+      { headers: { 'Authorization': 'Bearer ' + token } });
     if (res.ok) {
-      // Save immediately on success — iOS can clear the field before a separate Save tap
-      try { localStorage.setItem(GITHUB_TOKEN_STORE, raw); } catch(e) {
-        result.textContent = 'localStorage failed: ' + e.message; return;
-      }
-      saveTokenToDB(raw);
-      const verified = localStorage.getItem(GITHUB_TOKEN_STORE);
-      result.textContent = verified
-        ? 'Saved · logged in as @' + data.login
-        : 'ERROR: token not readable after save — storage may be blocked';
-      document.getElementById('githubSave').textContent = 'Close';
+      // Save immediately on success — iOS can clear the fields before a separate Save tap
+      try { localStorage.setItem(SYNC_URL_STORE, url); localStorage.setItem(SYNC_TOKEN_STORE, token); }
+      catch (e) { result.textContent = 'localStorage failed: ' + e.message; return; }
+      saveTokenToDB(token);
+      result.textContent = 'Connected ✓';
+      document.getElementById('syncSave').textContent = 'Close';
+    } else if (res.status === 401) {
+      result.textContent = 'Error 401: token rejected';
+    } else if (res.status === 503) {
+      result.textContent = 'Error 503: VOICEMAP_SYNC_TOKEN not set on the server';
     } else {
-      result.textContent = 'Error ' + res.status + ': ' + (data.message || 'unknown');
+      result.textContent = 'Error ' + res.status;
     }
   } catch (e) {
     result.textContent = 'Network error: ' + e.message;
   }
 }
 
-function saveGithubToken() {
-  // Use cached value as fallback — iOS can clear the input field before this handler runs
-  const raw = (document.getElementById('githubInput').value.trim() || _githubInputCache.trim());
-  if (!raw) {
-    // Nothing entered — keep whatever token is already stored and close
-    hideGithubModal();
+function saveSyncConfig() {
+  const { url, token } = _readSyncInputs();
+  if (!url && !token) { hideSyncModal(); return; } // nothing entered — keep existing config
+  if (!/^https?:\/\//i.test(url)) {
+    document.getElementById('syncTestResult').textContent = 'URL should start with https://';
     return;
   }
-  if (!raw.startsWith('ghp_') && !raw.startsWith('github_pat_') && !raw.startsWith('gho_')) {
-    document.getElementById('githubTestResult').textContent = 'Token should start with ghp_, github_pat_, or gho_';
+  if (!token) {
+    document.getElementById('syncTestResult').textContent = 'Enter a sync token';
     return;
   }
-  // Allow manually pasting a gist ID from another device
-  const gistOverride = document.getElementById('githubGistInput').value.trim();
-  if (gistOverride) localStorage.setItem(GITHUB_GIST_STORE, gistOverride);
-  localStorage.setItem(GITHUB_TOKEN_STORE, raw);
-  saveTokenToDB(raw);
-  hideGithubModal();
-  showToast('GitHub token saved — syncing…');
-  pushToGist();
-  startGistPolling();
+  localStorage.setItem(SYNC_URL_STORE, url);
+  localStorage.setItem(SYNC_TOKEN_STORE, token);
+  saveTokenToDB(token);
+  hideSyncModal();
+  showToast('Cloud sync connected — syncing…');
+  pushToCloud();
+  startCloudPolling();
 }
 
-function buildSyncPayload() {
-  return {
-    session: session.session,
-    date:    session.date,
-    nodes:   session.nodes,
-    images:  Object.assign({}, imageCache),
-    meta:    { tool: 'VoiceMap', version: '0.3', synced: new Date().toISOString() }
-  };
-}
-
-async function findExistingVoiceMapGist(token) {
-  try {
-    const res = await fetch('https://api.github.com/gists?per_page=100', { headers: githubHeaders(token) });
-    if (!res.ok) return null;
-    const gists = await res.json();
-    const found = gists.find(g => g.files && g.files['voicemap.json']);
-    return found ? found.id : null;
-  } catch { return null; }
-}
-
-async function pushToGist() {
-  const token = getGithubToken();
-  if (!token) return;
-  let gistId = getGistId();
-  // Auto-discover an existing VoiceMap gist so all devices share the same one
-  if (!gistId) {
-    gistId = await findExistingVoiceMapGist(token);
-    if (gistId) localStorage.setItem(GITHUB_GIST_STORE, gistId);
-  }
+async function pushToCloud() {
+  if (!syncConfigured()) return;
   // Capture timestamp before the fetch so we can stamp session.meta on success
   const syncedAt = new Date().toISOString();
   const payload  = {
-    session: session.session,
-    date:    session.date,
-    nodes:   session.nodes,
-    images:  Object.assign({}, imageCache),
-    meta:    { tool: 'VoiceMap', version: '0.3', synced: syncedAt }
+    session: {
+      id:   getSyncSessionId(),
+      name: session.session,
+      date: session.date,
+      meta: { tool: 'VoiceMap', version: '0.3', synced: syncedAt }
+    },
+    nodes:  session.nodes,
+    images: buildImagesMap()
   };
-  const body = JSON.stringify({
-    description: 'VoiceMap session',
-    public: false,
-    files: { 'voicemap.json': { content: JSON.stringify(payload) } }
-  });
   try {
-    let res;
-    if (gistId) {
-      res = await fetch('https://api.github.com/gists/' + gistId,
-        { method: 'PATCH', headers: githubHeaders(token), body });
-    } else {
-      res = await fetch('https://api.github.com/gists',
-        { method: 'POST', headers: githubHeaders(token), body });
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem(GITHUB_GIST_STORE, data.id);
-      }
-    }
+    const res = await fetch(syncEndpoint(),
+      { method: 'POST', headers: syncHeaders(), body: JSON.stringify(payload) });
     if (res.ok) {
-      // Update session.meta so pullFromGist knows this device is already up to date
+      // Update session.meta so pullFromCloud knows this device is already up to date
       session.meta = { tool: 'VoiceMap', version: '0.3', synced: syncedAt };
       updateSyncStatus('☁️ pushed');
     } else {
-      showToast('GitHub sync failed (' + res.status + ')');
+      showToast('Cloud sync failed (' + res.status + ')');
     }
   } catch (e) {
-    showToast('GitHub sync error: ' + e.message);
+    showToast('Cloud sync error: ' + e.message);
   }
 }
 
-async function pullFromGist() {
-  const token = getGithubToken();
-  if (!token) return;
-  let gistId = getGistId();
-  if (!gistId) {
-    gistId = await findExistingVoiceMapGist(token);
-    if (gistId) localStorage.setItem(GITHUB_GIST_STORE, gistId);
-  }
-  if (!gistId) return;
+async function pullFromCloud() {
+  if (!syncConfigured()) return;
   try {
-    const res = await fetch('https://api.github.com/gists/' + gistId,
-      { headers: githubHeaders(token) });
+    const res = await fetch(syncEndpoint() + '?session_id=' + encodeURIComponent(getSyncSessionId()),
+      { headers: syncHeaders() });
     if (!res.ok) return;
-    const gist = await res.json();
-    const raw  = gist.files?.['voicemap.json']?.content;
-    if (!raw) return;
-    const data = JSON.parse(raw);
-    if (!Array.isArray(data.nodes)) return;
+    const data = await res.json();
+    if (!data || !data.session || !Array.isArray(data.nodes)) {
+      updateSyncStatus('☁️ up to date');
+      return;
+    }
     // Use whichever version has the newer synced timestamp
-    const remoteDate = new Date(data.meta?.synced || data.date || 0);
+    const remoteDate = new Date(data.session.meta?.synced || data.session.date || 0);
     const localDate  = new Date(session.meta?.synced || session.date || 0);
     if (remoteDate <= localDate) {
       updateSyncStatus('☁️ up to date');
@@ -7191,19 +7173,15 @@ async function pullFromGist() {
       !data.nodes.find(r => r.id === n.id)
     );
     session.nodes   = data.nodes.concat(locallyNewNodes);
-    session.session = data.session;
-    session.meta    = data.meta;
-    if (data.images && typeof data.images === 'object') {
-      for (const [id, url] of Object.entries(data.images)) {
-        await saveImageToDB(id, url);
-      }
-    }
+    session.session = data.session.name || session.session;
+    session.meta    = data.session.meta || session.meta;
+    await applyImagesMap(data.images);
     // Save locally without scheduling a push — we just pulled, nothing new to push
     try { localStorage.setItem(SESSION_STORE, JSON.stringify(session)); } catch {}
     saveSessionToDB();
     updateNavBar();
     renderCards();
-    showToast('Synced from GitHub ✓');
+    showToast('Synced from cloud ✓');
     updateSyncStatus('☁️ pulled');
   } catch {}
 }
@@ -8135,21 +8113,21 @@ function updateSyncStatus(label) {
 }
 
 let _syncTimer = null;
-function scheduleSyncToGist() {
-  if (!getGithubToken()) return;
+function scheduleCloudSync() {
+  if (!syncConfigured()) return;
   clearTimeout(_syncTimer);
-  _syncTimer = setTimeout(pushToGist, 3000);
+  _syncTimer = setTimeout(pushToCloud, 3000);
 }
 
 let _pollTimer = null;
-function startGistPolling() {
+function startCloudPolling() {
   if (_pollTimer) return; // already running
   _pollTimer = setInterval(async () => {
-    if (!getGithubToken()) return;
-    await pullFromGist();
+    if (!syncConfigured()) return;
+    await pullFromCloud();
   }, 30000); // poll every 30 seconds
 }
-function stopGistPolling() {
+function stopCloudPolling() {
   clearInterval(_pollTimer);
   _pollTimer = null;
 }
@@ -11222,7 +11200,7 @@ function initVoiceMode() {
 }
 
 // ─── INIT ───────────────────────────────────────────────────────────────────
-const BUILD_TS = 'build:2026-04-02T15:15'; // bumped each deploy — confirms fresh load
+const BUILD_TS = 'build:2026-08-13T21:00'; // bumped each deploy — confirms fresh load
 
 async function initApp() {
   // Show immediately with localStorage data
@@ -11254,19 +11232,19 @@ async function initApp() {
       saveSessionToDB();
     }
     await loadImagesFromDB();
-    // Restore GitHub token from IndexedDB if localStorage lost it (iOS standalone eviction)
-    if (!getGithubToken()) {
+    // Restore sync token from IndexedDB if localStorage lost it (iOS standalone eviction)
+    if (!getSyncToken()) {
       const idbToken = await loadTokenFromDB();
-      if (idbToken) { localStorage.setItem(GITHUB_TOKEN_STORE, idbToken); }
+      if (idbToken) { localStorage.setItem(SYNC_TOKEN_STORE, idbToken); }
     }
     repairData(); // fix circular refs and orphaned parent_ids before rendering
     renderCards(); // Re-render with images loaded
   } catch (e) {
     console.warn('[VoiceMap] IndexedDB unavailable, using localStorage:', e.message);
   }
-  // Pull latest data from GitHub Gist if configured, then start periodic polling
-  await pullFromGist();
-  if (getGithubToken()) startGistPolling();
+  // Pull latest data from the cloud if configured, then start periodic polling
+  await pullFromCloud();
+  if (syncConfigured()) startCloudPolling();
   // Handle OAuth redirect back from Microsoft login
   await _olHandleRedirect();
   // Show Outlook toggle button if already connected
@@ -11398,12 +11376,12 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('miRename').addEventListener('click', renameSession);
   document.getElementById('miApiKey').addEventListener('click', showKeyModal);
   document.getElementById('searchBtn').addEventListener('click', showQuickFind);
-  document.getElementById('miGithubSync').addEventListener('click', () => { closeMenu(); showGithubModal(); });
+  document.getElementById('miCloudSync').addEventListener('click', () => { closeMenu(); showSyncModal(); });
   document.getElementById('miPrompts').addEventListener('click', openPromptsEditor);
   document.getElementById('promptsModal').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.classList.add('hidden'); });
-  document.getElementById('githubSave').addEventListener('click', saveGithubToken);
-  document.getElementById('githubTest').addEventListener('click', testGithubToken);
-  document.getElementById('githubModal').addEventListener('click', e => { if (e.target === e.currentTarget) hideGithubModal(); });
+  document.getElementById('syncSave').addEventListener('click', saveSyncConfig);
+  document.getElementById('syncTest').addEventListener('click', testSyncConnection);
+  document.getElementById('syncModal').addEventListener('click', e => { if (e.target === e.currentTarget) hideSyncModal(); });
   document.getElementById('miArchive').addEventListener('click', () => { closeMenu(); setView('archived'); });
   document.getElementById('miExportPrompt').addEventListener('click', () => { closeMenu(); exportPrompt(null); });
   document.getElementById('miPromptLog').addEventListener('click', () => { closeMenu(); openPromptLog(); });
