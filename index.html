@@ -7008,7 +7008,8 @@ function getSyncSessionId() {
 }
 function syncConfigured() { return !!(getSyncUrl() && getSyncToken()); }
 function syncHeaders()  { return { 'Authorization': 'Bearer ' + getSyncToken(), 'Content-Type': 'application/json' }; }
-function syncEndpoint() { return getSyncUrl() + '/api/voicemap/sync'; }
+function syncEndpoint()   { return getSyncUrl() + '/api/voicemap/sync'; }
+function imagesEndpoint()  { return getSyncUrl() + '/api/voicemap/images'; }
 
 let _syncUrlCache   = ''; // cache typed values — iOS can clear inputs before button handlers read them
 let _syncTokenCache = '';
@@ -7119,33 +7120,89 @@ function saveSyncConfig() {
   startCloudPolling();
 }
 
+// Max serialized bytes per image-chunk POST. Vercel rejects request bodies over
+// ~4.5 MB at the edge (the browser sees a thrown "load failed"), so we keep each
+// chunk well under that. A single image larger than this can't be sent and is
+// skipped with a warning.
+const SYNC_IMAGE_CHUNK_BYTES = 3_000_000;
+
 async function pushToCloud() {
   if (!syncConfigured()) return;
   // Capture timestamp before the fetch so we can stamp session.meta on success
   const syncedAt = new Date().toISOString();
-  const payload  = {
+  // 1) Text push — session + cards only. Kept small so it never hits the body
+  //    limit; images go separately (see pushImagesToCloud). No `images` key here
+  //    means the server leaves existing images untouched.
+  const payload = {
     session: {
       id:   getSyncSessionId(),
       name: session.session,
       date: session.date,
       meta: { tool: 'VoiceMap', version: '0.3', synced: syncedAt }
     },
-    nodes:  session.nodes,
-    images: buildImagesMap()
+    nodes: session.nodes
   };
   try {
     const res = await fetch(syncEndpoint(),
       { method: 'POST', headers: syncHeaders(), body: JSON.stringify(payload) });
-    if (res.ok) {
-      // Update session.meta so pullFromCloud knows this device is already up to date
-      session.meta = { tool: 'VoiceMap', version: '0.3', synced: syncedAt };
-      updateSyncStatus('☁️ pushed');
-    } else {
-      showToast('Cloud sync failed (' + res.status + ')');
-    }
+    if (!res.ok) { showToast('Cloud sync failed (' + res.status + ')'); return; }
+    // Update session.meta so pullFromCloud knows this device is already up to date
+    session.meta = { tool: 'VoiceMap', version: '0.3', synced: syncedAt };
+    updateSyncStatus('☁️ pushed');
   } catch (e) {
     showToast('Cloud sync error: ' + e.message);
+    return;
   }
+  // 2) Images — chunked, best-effort. A failure here doesn't undo the text push.
+  await pushImagesToCloud();
+}
+
+// Upload images in size-bounded chunks, then prune any that were deleted.
+async function pushImagesToCloud() {
+  if (!syncConfigured()) return;
+  const images  = buildImagesMap();
+  const keys    = Object.keys(images);
+  const skipped = [];
+  let   chunk   = {};
+  let   chunkBytes = 0;
+
+  async function flush() {
+    if (!Object.keys(chunk).length) return true;
+    const body = chunk;
+    chunk = {}; chunkBytes = 0;
+    try {
+      const res = await fetch(imagesEndpoint(),
+        { method: 'POST', headers: syncHeaders(),
+          body: JSON.stringify({ session_id: getSyncSessionId(), images: body }) });
+      if (!res.ok) { showToast('Image sync failed (' + res.status + ')'); return false; }
+      return true;
+    } catch (e) {
+      showToast('Image sync error: ' + e.message);
+      return false;
+    }
+  }
+
+  for (const key of keys) {
+    const url  = images[key];
+    const size = key.length + url.length + 16; // approx serialized size
+    if (size > SYNC_IMAGE_CHUNK_BYTES) { skipped.push(key); continue; } // too big to ever fit
+    if (chunkBytes + size > SYNC_IMAGE_CHUNK_BYTES) { if (!await flush()) return; }
+    chunk[key] = url;
+    chunkBytes += size;
+  }
+  if (!await flush()) return;
+
+  // Prune server-side images that no longer exist locally (skipped keys are kept
+  // so an over-large image already in the cloud isn't dropped).
+  const keepKeys = keys.filter(k => !skipped.includes(k)).concat(skipped);
+  try {
+    await fetch(imagesEndpoint(),
+      { method: 'POST', headers: syncHeaders(),
+        body: JSON.stringify({ session_id: getSyncSessionId(), keepKeys }) });
+  } catch {}
+
+  if (skipped.length) showToast(skipped.length + ' image(s) too large to sync');
+  else if (keys.length) updateSyncStatus('☁️ synced');
 }
 
 async function pullFromCloud() {
@@ -11200,7 +11257,7 @@ function initVoiceMode() {
 }
 
 // ─── INIT ───────────────────────────────────────────────────────────────────
-const BUILD_TS = 'build:2026-08-13T21:00'; // bumped each deploy — confirms fresh load
+const BUILD_TS = 'build:2026-08-13T22:15'; // bumped each deploy — confirms fresh load
 
 async function initApp() {
   // Show immediately with localStorage data
