@@ -87,7 +87,7 @@ When updating the Claude model version, change `CLAUDE_MODEL` only.
   meta: {
     tool: "VoiceMap",
     version: "0.3",
-    synced: ISO string    // Last GitHub Gist sync timestamp
+    synced: ISO string    // Last cloud (Supabase via VoiceData) sync timestamp
   }
 }
 ```
@@ -328,18 +328,38 @@ function repairData()          // calls both, saves + toasts if fixed
 
 Both use a `seen` Set to detect cycles. Critical: `_qfPath()` and any other parent-chain traversal must also use a `seen` Set to guard against circular refs.
 
-## GitHub Gist Sync
+## Cloud Sync (Supabase via VoiceData)
 
-State: `getGithubToken()` / `getGistId()` / `setGistId()` (localStorage keys).
+VoiceMap is serverless, and the shared Supabase project is locked down (the
+public anon key has no access), so VoiceMap can't reach Supabase directly.
+Instead it syncs through **VoiceData's** server routes at
+`<VoiceData URL>/api/voicemap/sync`, which hold the service-role key. This
+replaced the old GitHub Gist sync. Local IndexedDB/localStorage remains the
+offline-first working store; the cloud is the shared replica that VoiceData
+can also read (see VoiceData's `/voicemap` viewer page).
+
+Config (localStorage keys): `voicemap_sync_url` (VoiceData base URL),
+`voicemap_sync_token` (must match VoiceData's `VOICEMAP_SYNC_TOKEN`),
+`voicemap_sync_session_id` (stable session id in Supabase, auto-generated).
+
+State helpers: `getSyncUrl()` / `getSyncToken()` / `getSyncSessionId()` /
+`syncConfigured()`.
 
 ```javascript
-function scheduleSyncToGist()    // debounced 3s, called on every save
-function syncFromGist()          // polling every 30s
-function pushToGist(data)        // POST/PATCH to api.github.com
-function pullFromGist()          // GET from api.github.com
+function scheduleCloudSync()   // debounced 3s, called on every save
+function startCloudPolling()   // polling every 30s
+function pushToCloud()         // POST full session payload to /api/voicemap/sync
+function pullFromCloud()       // GET session payload from /api/voicemap/sync
 ```
 
-Merge logic: compare `meta.synced` timestamps; newest wins. Images stored as base64 in the Gist payload.
+Payload shape (both directions): `{ session:{id,name,date,meta}, nodes:[...],
+images:{imageKey:dataUrl} }`, where `imageKey` is a node id (primary image) or
+`g:nodeId:index` (gallery image). Merge logic: compare `meta.synced`
+timestamps; newest wins, with locally-newer nodes preserved. A push is an
+authoritative whole-session replace on the server.
+
+The connect UI is the **☁️ Cloud Sync** menu item → `#syncModal`
+(`showSyncModal()` / `saveSyncConfig()` / `testSyncConnection()`).
 
 ## iOS / PWA Specifics
 
