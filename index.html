@@ -1258,6 +1258,8 @@
       background: var(--surface); border: 0.5px solid var(--border);
       border-radius: 14px; padding: 6px; min-width: 190px;
       box-shadow: 0 8px 32px rgba(0,0,0,0.55);
+      overflow-y: auto; -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
     }
     .node-ctx-item {
       display: block; width: 100%; padding: 11px 14px;
@@ -8152,13 +8154,25 @@ function showNodeCtxMenu(nodeId, x, y) {
   document.getElementById('ctxPin').textContent     = node.pinned   ? '📌 Unpin'     : '📌 Pin';
   document.getElementById('ctxArchive').textContent = node.archived ? '📂 Unarchive' : '📁 Archive';
   document.getElementById('ctxAddParent').style.display = node.parent_id ? 'none' : '';
-  const menuW = 200, menuH = 300;
-  const left = Math.min(x, window.innerWidth  - menuW - 12);
-  const top  = Math.min(y, window.innerHeight - menuH - 12);
-  menu.style.left = Math.max(8, left) + 'px';
-  menu.style.top  = Math.max(8, top)  + 'px';
-  overlay.style.display = 'block';
+
+  // Cap the menu to the viewport (it has ~18 items and is taller than most
+  // screens) so it scrolls internally instead of running off the bottom.
+  const margin = 8;
+  const maxH = window.innerHeight - margin * 2;
+  menu.style.maxHeight = maxH + 'px';
+
+  // Render it (hidden) to measure the real height, then clamp its position
+  // so the whole menu stays on-screen regardless of where it was opened.
+  menu.style.visibility = 'hidden';
   menu.style.display    = 'block';
+  overlay.style.display = 'block';
+  const menuW = menu.offsetWidth  || 200;
+  const menuH = Math.min(menu.offsetHeight || 300, maxH);
+  const left = Math.max(margin, Math.min(x, window.innerWidth  - menuW - margin));
+  const top  = Math.max(margin, Math.min(y, window.innerHeight - menuH - margin));
+  menu.style.left = left + 'px';
+  menu.style.top  = top  + 'px';
+  menu.style.visibility = 'visible';
 }
 
 function closeNodeCtxMenu() {
@@ -11285,7 +11299,7 @@ function initVoiceMode() {
 }
 
 // ─── INIT ───────────────────────────────────────────────────────────────────
-const BUILD_TS = 'build:2026-08-14T14:45'; // bumped each deploy — confirms fresh load
+const BUILD_TS = 'build:2026-08-14T15:30'; // bumped each deploy — confirms fresh load
 
 async function initApp() {
   // Show immediately with localStorage data
