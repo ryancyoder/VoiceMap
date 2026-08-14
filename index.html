@@ -276,6 +276,15 @@
       display: flex; align-items: flex-end; justify-content: center;
     }
     .defer-overlay.hidden { display: none; }
+    /* Quick entry / edit-field modal: center it instead of docking to the
+       bottom, so a taller box (e.g. title + description) isn't cut off. */
+    #editFieldModal { align-items: center; padding: 16px; }
+    #editFieldModal .defer-sheet {
+      border-radius: 16px;
+      padding: 20px;
+      max-height: 85vh;
+      overflow-y: auto;
+    }
     /* ── External drag-drop overlay ─────────────────────────────── */
     #extDropOverlay {
       display: none; position: fixed; inset: 0; z-index: 9998;
@@ -11267,7 +11276,7 @@ function initVoiceMode() {
 }
 
 // ─── INIT ───────────────────────────────────────────────────────────────────
-const BUILD_TS = 'build:2026-08-14T12:00'; // bumped each deploy — confirms fresh load
+const BUILD_TS = 'build:2026-08-14T13:30'; // bumped each deploy — confirms fresh load
 
 async function initApp() {
   // Show immediately with localStorage data
