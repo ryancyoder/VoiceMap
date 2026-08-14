@@ -214,7 +214,7 @@ navStack = [{ id: null, label: 'Home' }, ...]
 ## Key UI Components
 
 ### Context Menu
-`#nodeCtxMenu` — 13 items. Shown by `showNodeCtxMenu(nodeId, x, y)`.
+`#nodeCtxMenu` — 12 items. Shown by `showNodeCtxMenu(nodeId, x, y)`.
 Wired in `initNodeCtxMenu()`.
 
 Items (id → function):
@@ -223,8 +223,7 @@ Items (id → function):
 - `ctxDefer` → `showDeferModal()`
 - `ctxSchedule` → `showScheduleModal()`
 - `ctxQueue` → `queueNode()`
-- `ctxEditTitle` → `startEditField(id, 'label')`
-- `ctxEditDesc` → `startEditField(id, 'summary')`
+- `ctxEdit` → `startEditCard(id)` (title + description in one modal)
 - `ctxConsolidate` → `consolidateNode()`
 - `ctxTaskList` → `taskListNode()`
 - `ctxElaborate` → `startElaborate()`
