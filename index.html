@@ -4720,20 +4720,22 @@ function applyAddParentNode(text) {
   }
 }
 
-function startEditField(nodeId, field) {
+// Combined edit: title + description in one modal (same layout as the
+// map Cmd+N quick entry box). Uses field:'both' on pendingEdit.
+function startEditCard(nodeId) {
   const node = session.nodes.find(n => n.id === nodeId);
   if (!node) return;
   if (pendingImage)     clearPendingImage();
   if (pendingElaborate) pendingElaborate = null;
-  pendingEdit = { nodeId, field };
+  pendingEdit = { nodeId, field: 'both' };
 
-  const fieldLabel = field === 'label' ? 'Title' : 'Description';
-  const current    = field === 'label' ? node.label : (node.summary || '');
-
-  document.getElementById('editFieldLabel').textContent = `Edit ${fieldLabel}`;
+  document.getElementById('editFieldLabel').textContent = 'Edit Card';
   const input = document.getElementById('editFieldInput');
-  input.value = current;
-  input.rows  = field === 'label' ? 2 : 4;
+  input.value = node.label;
+  input.rows  = 2;
+  const desc = document.getElementById('editFieldDesc');
+  desc.value = node.summary || '';
+  document.getElementById('editFieldDescWrap').style.display = 'flex';
   document.getElementById('editFieldModal').classList.remove('hidden');
   requestAnimationFrame(() => { input.focus(); input.select(); });
 }
@@ -4742,10 +4744,15 @@ function applyDirectEdit(text) {
   if (!pendingEdit) return;
   const { nodeId, field } = pendingEdit;
   pendingEdit = null;
-  const node = session.nodes.find(n => n.id === nodeId);
+  const node    = session.nodes.find(n => n.id === nodeId);
+  const descVal = document.getElementById('editFieldDesc').value.trim();
+  document.getElementById('editFieldDescWrap').style.display = 'none';
   document.getElementById('editFieldModal').classList.add('hidden');
   if (!node) return;
-  if (field === 'label') {
+  if (field === 'both') {
+    node.label   = text.slice(0, 60);
+    node.summary = descVal;
+  } else if (field === 'label') {
     node.label = text.slice(0, 60);
   } else {
     node.summary = text;
@@ -4753,7 +4760,10 @@ function applyDirectEdit(text) {
   node.last_modified = new Date().toISOString();
   saveSession();
   renderCards();
-  showToast(`${field === 'label' ? 'Title' : 'Description'} updated`);
+  if (mmVisible) renderMindMap();
+  const msg = field === 'both' ? 'Card updated'
+            : field === 'label' ? 'Title updated' : 'Description updated';
+  showToast(msg);
 }
 
 function cancelPendingEdit() {
@@ -8166,8 +8176,7 @@ function initNodeCtxMenu() {
   document.getElementById('ctxTimeBlock').addEventListener('click',   () => { closeNodeCtxMenu(); openTbModal(getCtxNode()); });
   document.getElementById('ctxTaskMinutes').addEventListener('click', () => { closeNodeCtxMenu(); setTaskMinutes(getCtxNode()); });
   document.getElementById('ctxDefineLog').addEventListener('click',   () => { closeNodeCtxMenu(); openLogModal(getCtxNode()); });
-  document.getElementById('ctxEditTitle').addEventListener('click',   () => { closeNodeCtxMenu(); startEditField(getCtxNode(), 'label'); });
-  document.getElementById('ctxEditDesc').addEventListener('click',  () => { closeNodeCtxMenu(); startEditField(getCtxNode(), 'summary'); });
+  document.getElementById('ctxEdit').addEventListener('click',   () => { closeNodeCtxMenu(); startEditCard(getCtxNode()); });
   document.getElementById('ctxGallery').addEventListener('click',     () => { closeNodeCtxMenu(); openGallery(getCtxNode()); });
   document.getElementById('ctxDraw').addEventListener('click',        () => { closeNodeCtxMenu(); openDrawModal(getCtxNode()); });
   document.getElementById('ctxConsolidate').addEventListener('click', () => { closeNodeCtxMenu(); consolidateNode(getCtxNode()); });
@@ -11276,7 +11285,7 @@ function initVoiceMode() {
 }
 
 // ─── INIT ───────────────────────────────────────────────────────────────────
-const BUILD_TS = 'build:2026-08-14T13:30'; // bumped each deploy — confirms fresh load
+const BUILD_TS = 'build:2026-08-14T14:45'; // bumped each deploy — confirms fresh load
 
 async function initApp() {
   // Show immediately with localStorage data
@@ -12305,8 +12314,7 @@ document.addEventListener('DOMContentLoaded', () => {
   <button class="node-ctx-item" id="ctxTimeBlock">⏱ Make time block</button>
   <button class="node-ctx-item" id="ctxTaskMinutes">⏱ Set time estimate</button>
   <button class="node-ctx-item" id="ctxDefineLog">📋 Define as log</button>
-  <button class="node-ctx-item" id="ctxEditTitle">✎ Edit Title</button>
-  <button class="node-ctx-item" id="ctxEditDesc">📝 Edit Description</button>
+  <button class="node-ctx-item" id="ctxEdit">✎ Edit</button>
   <button class="node-ctx-item" id="ctxGallery">📷 Photos</button>
   <button class="node-ctx-item" id="ctxDraw">✏ Sketch / Annotate</button>
   <button class="node-ctx-item" id="ctxConsolidate">⊞ Consolidate to Markdown</button>
